@@ -1,3 +1,13 @@
+# s3fs 0.1.7.9000
+
+* `s3_path` and the other path methods no longer rely on `fs::path`, `dirname` or `basename`. This removes the 260 character path limit on Windows (#56), thanks to @tyner for raising issue
+* Fix `uri` not matching `key` when an AWS S3 key contains repeated slashes e.g. `dir//file.csv` (#55), thanks to @tyner for raising issue
+* Fix requests for AWS S3 keys with repeated slashes being sent to a different key, as `paws` collapses repeated slashes in the request url by default e.g. downloading `dir//file.csv` returned `dir/file.csv` (#55)
+* AWS S3 paths now keep repeated slashes and backslashes, as they are valid in AWS S3 keys. This means `s3://bucket/dir//` refers to the prefix `dir//` instead of `dir/`, and `s3://bucket//dir` refers to the prefix `/dir/` instead of `dir/`. A single trailing slash is still ignored.
+* Fix `s3_file_info` dropping the version id from `uri`
+* `s3_dir_download` now warns if multiple AWS S3 files map to the same local file
+* Fix `s3_dir_download` failing to create sub directories containing a `.` in their name
+
 # s3fs 0.1.7
 
 * Fix files without extensions will be created as a dir/file instead of file (#47) thanks to @pat-s for raising issue

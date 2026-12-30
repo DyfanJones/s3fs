@@ -754,7 +754,8 @@ s3_dir_tree = function(path, recurse = TRUE, ...){
 ############################################################################
 
 #' @title Construct path for file or directory
-#' @description Constructs a s3 uri path
+#' @description Constructs a s3 uri path. Components are joined by a single `/`,
+#'              repeated `/` within a component are kept as they are valid in AWS S3 keys.
 #' @param ... (character): Character vectors
 #' @param ext (character): An optional extension to append to the generated path
 #' @name path

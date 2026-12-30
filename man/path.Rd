@@ -16,7 +16,8 @@ s3_path(..., ext = "")
 character vector of s3 uri paths
 }
 \description{
-Constructs a s3 uri path
+Constructs a s3 uri path. Components are joined by a single \code{/},
+repeated \code{/} within a component are kept as they are valid in AWS S3 keys.
 }
 \examples{
 \dontrun{
