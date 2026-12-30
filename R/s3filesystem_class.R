@@ -1911,7 +1911,7 @@ S3FileSystem = R6Class("S3FileSystem",
         "ext is required to be a character" = is.character(ext)
       )
       parts = lapply(list(...), function(x) {
-        sub("^s3://", "", enc2utf8(as.character(x)), ignore.case = TRUE)
+        s3_strip_protocol(enc2utf8(as.character(x)))
       })
       len = lengths(parts)
       if (any(len == 0)) {
@@ -1927,7 +1927,7 @@ S3FileSystem = R6Class("S3FileSystem",
       }
       if (length(path) > 0 && nzchar(ext[[1]]))
         path = paste(path, ext[[1]], sep = ".")
-      return(paste0("s3://", s3_trim_slash(sub("^/+", "", path))))
+      return(paste0("s3://", s3_trim_slash(s3_trim_leading(path))))
     },
 
     #' @description Returns the directory portion of s3 uri
@@ -2559,12 +2559,9 @@ S3FileSystem = R6Class("S3FileSystem",
     },
 
     .s3_build_uri = function(parts){
-      parts = lapply(Filter(Negate(is.null), parts), function(x) enc2utf8(as.character(x)))
-      return(vapply(parts, function(x) {
-        path = paste(sub("^s3://", "", x, ignore.case = TRUE), collapse = "/")
-        paste0("s3://", s3_trim_slash(sub("^/+", "", path)))
-      }, FUN.VALUE = "")
-      )
+      path = s3_strip_protocol(enc2utf8(as.character(parts)))
+      if (length(path) == 0) return(character(0))
+      return(paste0("s3://", s3_trim_slash(s3_trim_leading(path))))
     },
 
     .s3_split_path = function(path) {
