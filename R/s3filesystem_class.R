@@ -7,7 +7,7 @@
 #' @import future.apply
 #' @import data.table
 #' @importFrom utils modifyList
-#' @importFrom fs path path_join is_dir dir_exists dir_info fs_bytes
+#' @importFrom fs is_dir dir_exists dir_info fs_bytes
 #' @importFrom curl curl
 
 KB = 1024
@@ -342,7 +342,7 @@ S3FileSystem = R6Class("S3FileSystem",
       # re-apply directory "/" so that they can be removed
       dirs = self$is_dir(path)
       if(length(path[dirs]) > 0) {
-        s3_dir = lapply(s3_parts[dirs], function(x) {x$Key = paste0(x$Key, "/"); x})
+        s3_dir = lapply(s3_parts[dirs], function(x) {x$Key = s3_as_prefix(x$Key); x})
         s3_parts[dirs] = s3_dir
       }
       s3_parts = split(s3_parts, sapply(s3_parts, function(x) x$Bucket), drop = T)
@@ -398,7 +398,7 @@ S3FileSystem = R6Class("S3FileSystem",
 
       if (length(new_path) == 1 && all(fs::is_dir(new_path))) {
         new_path = rep(new_path, length(path))
-        new_path = paste(trimws(new_path, "right", "/"), basename(path), sep = "/")
+        new_path = paste(trimws(new_path, "right", "/"), s3_basename(path), sep = "/")
         dir.create(unique(dirname(new_path)), showWarnings = F, recursive = T)
       }
 
@@ -513,14 +513,8 @@ S3FileSystem = R6Class("S3FileSystem",
             }), self$retries)
           resp$bucket_name = s3_parts[[i]]$Bucket
           resp$key = s3_parts[[i]]$Key
-          key = (
-            if(!is.null(s3_parts$VersionId))
-              paste0(s3_parts[[i]]$Key, "?versionId=", s3_parts$VersionId)
-            else s3_parts[[i]]$Key
-          )
-          resp$uri = self$path(
-            s3_parts[[i]]$Bucket,
-            key
+          resp$uri = s3_uri(
+            s3_parts[[i]]$Bucket, s3_parts[[i]]$Key, s3_parts[[i]]$VersionId
           )
           resp$size = resp$ContentLength
           resp$ContentLength = NULL
@@ -771,11 +765,8 @@ S3FileSystem = R6Class("S3FileSystem",
           tag$version_id = resp$VersionId
           tag$bucket_name = s3_parts[[i]]$Bucket
           tag$key = s3_parts[[i]]$Key
-          tag$uri = self$path(
-            s3_parts[[i]]$Bucket,
-            if(!is.null(s3_parts[[i]]$VersionId))
-              paste0(s3_parts[[i]]$Key, "?versionId=", s3_parts[[i]]$VersionId)
-            else s3_parts[[i]]$Key
+          tag$uri = s3_uri(
+            s3_parts[[i]]$Bucket, s3_parts[[i]]$Key, s3_parts[[i]]$VersionId
           )
           return(tag)
         },
@@ -911,9 +902,9 @@ S3FileSystem = R6Class("S3FileSystem",
       path = path_abs(path)
 
       if (length(new_path) == 1 && !nzchar(self$path_ext(new_path))) {
-        new_path = rep(trimws(new_path, "right", "/"), length(path))
-        if (basename(new_path) != basename(path))
-          new_path = paste(new_path, basename(path), sep = "/")
+        new_path = rep(new_path, length(path))
+        if (s3_basename(new_path) != basename(path))
+          new_path = s3_path_append(new_path, basename(path))
       }
       if(length(path) != length(new_path))
         stop(
@@ -1061,11 +1052,8 @@ S3FileSystem = R6Class("S3FileSystem",
             )
             df$bucket_name = s3_parts[[i]]$Bucket
             df$key = s3_parts[[i]]$Key
-            df$uri = self$path(
-              s3_parts[[i]]$Bucket,
-              if(!is.null(df$version_id))
-                paste0(s3_parts[[i]]$Key, "?versionId=", df$version_id)
-              else s3_parts[[i]]$Key
+            df$uri = s3_uri(
+              s3_parts[[i]]$Bucket, s3_parts[[i]]$Key, df$version_id
             )
             out[[j]] = df
             j = j + 1
@@ -1306,26 +1294,32 @@ S3FileSystem = R6Class("S3FileSystem",
         src_files = lapply(path, self$dir_info, type = "file", recurse = T)
 
         # create destination file location
-        dest_files = lapply(seq_along(src_files), function(x) fs::path(
-          new_path[[x]], path_rel(src_files[[x]]$uri, self$path(path[x])))
-        )
+        dest_files = lapply(seq_along(src_files), function(x) s3_path_append(
+          new_path[[x]],
+          s3_path_rel(
+            paste(src_files[[x]]$bucket_name, src_files[[x]]$key, sep = "/"), path[x]
+          )
+        ))
 
         file_size = lapply(src_files, function(x) x$size)
         multipart = lapply(file_size, function(x) self$multipart_threshold < x)
 
         src_files = lapply(path, self$dir_info, type = "file", recurse = T)
-        fs::path(src_files[[1]]$bucket_name, src_files[[1]]$key)
         # split source files
         standard_path = list_zip(
-          lapply(seq_along(src_files), function(i) fs::path(
-            src_files[[i]]$bucket_name[!multipart[[i]]], src_files[[i]]$key[!multipart[[i]]])
-          ),
+          lapply(seq_along(src_files), function(i) paste(
+            src_files[[i]]$bucket_name[!multipart[[i]]],
+            src_files[[i]]$key[!multipart[[i]]],
+            sep = "/"
+          )),
           lapply(seq_along(dest_files), function(i) dest_files[[i]][!multipart[[i]]])
         )
         multipart_path = list_zip(
-          lapply(seq_along(src_files), function(i) fs::path(
-            src_files[[i]]$bucket_name[!multipart[[i]]], src_files[[i]]$key[!multipart[[i]]])
-          ),
+          lapply(seq_along(src_files), function(i) paste(
+            src_files[[i]]$bucket_name[!multipart[[i]]],
+            src_files[[i]]$key[!multipart[[i]]],
+            sep = "/"
+          )),
           lapply(seq_along(dest_files), function(i) dest_files[[i]][multipart[[i]]]),
           lapply(seq_along(file_size), function(i) file_size[[i]][multipart[[i]]])
         )
@@ -1391,7 +1385,7 @@ S3FileSystem = R6Class("S3FileSystem",
             tryCatch({
               self$s3_client$put_object(
                 Bucket = s3_parts[[i]]$Bucket,
-                Key = paste0(trimws(s3_parts[[i]]$Key, "right", "/"), "/"),
+                Key = s3_as_prefix(s3_parts[[i]]$Key),
                 ...
               )
             } # TODO: handle aws error
@@ -1436,11 +1430,7 @@ S3FileSystem = R6Class("S3FileSystem",
       # check if directory is in cache
       found = path %in% names(self$s3_cache)
       if (length(self$s3_cache) > 0) {
-        uri = trimws(
-          unique(rbindlist(self$s3_cache)[get("type") == "directory"][["uri"]]),
-          "right",
-          "/"
-        )
+        uri = unique(rbindlist(self$s3_cache)[get("type") == "directory"][["uri"]])
         found[!found] = path[!found] %in% vapply(uri, private$.s3_strip_uri, FUN.VALUE = "")
       }
       # look for directory in
@@ -1451,7 +1441,7 @@ S3FileSystem = R6Class("S3FileSystem",
         exist_l = rep(TRUE, length(s3_parts))
         for(i in seq_along(s3_parts)){
           kwargs$Bucket = s3_parts[[i]]$Bucket
-          kwargs$Prefix = paste0(trimws(s3_parts[[i]]$Key, "both", "/"), "/")
+          kwargs$Prefix = s3_as_prefix(s3_parts[[i]]$Key)
           resp = list()
           resp = retry_api_call(
             tryCatch({
@@ -1505,24 +1495,24 @@ S3FileSystem = R6Class("S3FileSystem",
       src_files = lapply(src_files, function(x) {
         unname(vapply(x, private$.s3_strip_uri, FUN.VALUE = ""))
       })
-      # get all sub directories from parent path directory
-      src_sub_dir = lapply(list_zip(src_files, path), function(sp){
-          Filter(
-            nzchar,
-            gsub("\\.", "", unique(trimws(dirname(path_rel(unlist(sp[[1]]), sp[[2]])), "left", "/")))
-          )
-      })
-
-      # create sub directories within new_path
-      lapply(list_zip(src_sub_dir, new_path), function(Dir) {
-        lapply(paste(trimws(Dir[[2]], "right", "/"), Dir[[1]], sep = "/"), function(folder){
-          dir.create(folder, showWarnings = F, recursive = T)
-        })
-      })
-
       # create destination files
       dest_files = lapply(seq_along(src_files), function(x) fs::path(
-        new_path[[x]], path_rel(src_files[[x]], path[x]))
+        new_path[[x]], s3_path_rel(src_files[[x]], path[x]))
+      )
+
+      # local file systems can't distinguish between `a//b` and `a/b`
+      duplicates = duplicated(unlist(dest_files))
+      if (any(duplicates)) {
+        warning(sprintf(
+            "Multiple AWS S3 files map to the same local file, only one will be kept:\n'%s'",
+            paste(unique(unlist(dest_files)[duplicates]), collapse = "',\n'")
+          ), call. = FALSE
+        )
+      }
+
+      # create sub directories within new_path
+      lapply(
+        unique(dirname(unlist(dest_files))), dir.create, showWarnings = F, recursive = T
       )
 
       paths = list_zip(src_files, dest_files)
@@ -1627,7 +1617,7 @@ S3FileSystem = R6Class("S3FileSystem",
           # ensure only target directory items are returned
           grepl(paste0("^", Key, collapse = "|"), get("key"), perl = T) &
           # don't return directory path
-          !(trimws(get("key"), "right", "/") %in% Key),
+          !(s3_trim_slash(get("key")) %in% Key),
         ]
       }
 
@@ -1723,7 +1713,7 @@ S3FileSystem = R6Class("S3FileSystem",
           # ensure only target directory items are returned
           grepl(paste0("^", Key, collapse = "|"), get("key"), perl = T) &
           # don't return directory path
-          !(trimws(get("key"), "right", "/") %in% Key),
+          !(s3_trim_slash(get("key")) %in% Key),
         ]
       }
 
@@ -1775,7 +1765,7 @@ S3FileSystem = R6Class("S3FileSystem",
           if (!nzchar(prt$Key))
             prefix = prt$Key
           if (nzchar(prt$Key))
-            prefix = paste0(trimws(prt$Key, "left", "/"), "/")
+            prefix = s3_as_prefix(prt$Key)
           kwargs$params$Bucket = prt$Bucket
           kwargs$params$Prefix = prefix
           do.call(self$s3_client$generate_presigned_url, kwargs)
@@ -1805,14 +1795,20 @@ S3FileSystem = R6Class("S3FileSystem",
       ch = box_chars()
       by_dir = private$.append_to_pnt_dir(by_dir)
 
+      # directories without a name, i.e. "dir//"
+      leaf_name = function(x) {
+        name = self$path_file(x)
+        if (nzchar(name)) name else "/"
+      }
+
       print_leaf = function(x, indent) {
         leafs = by_dir[[x]]
         for (i in seq_along(leafs)) {
           if (i == length(leafs)) {
-            cat(indent, paste0(ch$l, ch$h, ch$h, " ", collapse = ""), self$path_file(leafs[[i]]), "\n", sep = "")
+            cat(indent, paste0(ch$l, ch$h, ch$h, " ", collapse = ""), leaf_name(leafs[[i]]), "\n", sep = "")
             print_leaf(leafs[[i]], paste0(indent, "    "))
           } else {
-            cat(indent, paste0(ch$j, ch$h, ch$h, " ", collapse = ""), self$path_file(leafs[[i]]), "\n", sep = "")
+            cat(indent, paste0(ch$j, ch$h, ch$h, " ", collapse = ""), leaf_name(leafs[[i]]), "\n", sep = "")
             print_leaf(leafs[[i]], paste0(indent, paste0(ch$v, "   ", collapse = "")))
           }
         }
@@ -1853,9 +1849,9 @@ S3FileSystem = R6Class("S3FileSystem",
       src_files = lapply(path, fs::dir_info, type = "file", recurse = T)
 
       # create destination file location
-      dest_files = lapply(seq_along(src_files), function(x) fs::path(
-        new_path[[x]], path_rel(src_files[[x]]$path, path[x]))
-      )
+      dest_files = lapply(seq_along(src_files), function(x) s3_path_append(
+        new_path[[x]], path_rel(src_files[[x]]$path, path[x])
+      ))
 
       file_size = lapply(src_files, function(x) x$size)
       multipart = lapply(file_size, function(x) self$multipart_threshold < x)
@@ -1905,7 +1901,8 @@ S3FileSystem = R6Class("S3FileSystem",
     # Path methods
     ############################################################################
 
-    #' @description Constructs a s3 uri path
+    #' @description Constructs a s3 uri path. Components are joined by a single `/`,
+    #'              repeated `/` within a component are kept as they are valid in AWS S3 keys.
     #' @param ... (character): Character vectors
     #' @param ext (character): An optional extension to append to the generated path
     #' @return character vector of s3 uri paths
@@ -1913,8 +1910,24 @@ S3FileSystem = R6Class("S3FileSystem",
       stopifnot(
         "ext is required to be a character" = is.character(ext)
       )
-      path = trimws(fs::path(..., ext=ext), "left", "/")
-      return(paste("s3:/", gsub("s3:/", "", path), sep = "/"))
+      parts = lapply(list(...), function(x) {
+        s3_strip_protocol(enc2utf8(as.character(x)))
+      })
+      len = lengths(parts)
+      if (any(len == 0)) {
+        path = character(0)
+      } else {
+        if (!all(len %in% c(1, max(len, 1))))
+          stop(
+            "Arguments must have consistent lengths, ",
+            "only values of length one are recycled.",
+            call. = FALSE
+          )
+        path = Reduce(s3_path_paste, parts)
+      }
+      if (length(path) > 0 && nzchar(ext[[1]]))
+        path = paste(path, ext[[1]], sep = ".")
+      return(paste0("s3://", s3_trim_slash(s3_trim_leading(path))))
     },
 
     #' @description Returns the directory portion of s3 uri
@@ -1925,9 +1938,8 @@ S3FileSystem = R6Class("S3FileSystem",
         "`path` is required to be a character vector" = is.character(path)
       )
       path = unname(vapply(path, private$.s3_strip_uri, FUN.VALUE = ""))
-      parts = str_split(path, "/", 2, fixed = T)
-      root = (path == lapply(parts, function(p) p[[1]]))
-      dir = dirname(path)
+      root = !grepl("/", path, fixed = TRUE)
+      dir = s3_dirname(path)
       dir[root] = path[root]
       return(private$.s3_build_uri(dir))
     },
@@ -1974,7 +1986,7 @@ S3FileSystem = R6Class("S3FileSystem",
       stopifnot(
         "`path` is required to be a character vector" = is.character(path)
       )
-      return(basename(path))
+      return(s3_basename(path))
     },
 
     #' @description Construct an s3 uri path from path vector
@@ -1984,12 +1996,7 @@ S3FileSystem = R6Class("S3FileSystem",
       stopifnot(
         "`parts` is required to be a character vector" = is.character(parts) || is.list(parts)
       )
-      path = unname(vapply(parts, private$.s3_strip_uri, FUN.VALUE = ""))
-      path = fs::path_join(path)
-      return(vapply(path, function(x) {
-          paste("s3:/", paste(trimws(gsub("s3://", "", x), whitespace="/"), collapse = "/"), sep = "/")
-        }, FUN.VALUE = "")
-      )
+      return(do.call(self$path, unname(as.list(parts))))
     },
 
     #' @description Split s3 uri path to core components bucket, key and version id
@@ -2093,7 +2100,7 @@ S3FileSystem = R6Class("S3FileSystem",
           list(
             bucket_name = f$Name,
             key = "",
-            uri = self$path(f$Name),
+            uri = s3_uri(f$Name),
             size = 0,
             type = "bucket",
             owner = "",
@@ -2114,7 +2121,7 @@ S3FileSystem = R6Class("S3FileSystem",
                           ...){
       s3_parts = private$.s3_split_path(path)
       if (nzchar(s3_parts$Key)) {
-        prefix = paste(trimws(s3_parts$Key, "left", "/"), prefix, sep = "/")
+        prefix = paste0(s3_as_prefix(s3_parts$Key), prefix)
       }
       if(!(s3_parts$Key %in% names(self$s3_cache)) || refresh || is.null(delimiter)){
         LOGGER$debug("Get directory listing page for %s", path)
@@ -2148,13 +2155,7 @@ S3FileSystem = R6Class("S3FileSystem",
             list(
               bucket_name = s3_parts$Bucket,
               key = c$Key,
-              uri = self$path(
-                s3_parts$Bucket,
-                c$Key,
-                if(!is.null(s3_parts$VersionId))
-                  paste0("?versionId=", s3_parts$VersionId)
-                else ""
-              ),
+              uri = s3_uri(s3_parts$Bucket, c$Key, s3_parts$VersionId),
               size = c$Size,
               type = if (endsWith(c$Key, "/")) "directory" else "file",
               owner = (
@@ -2173,13 +2174,7 @@ S3FileSystem = R6Class("S3FileSystem",
           list(
             bucket_name = s3_parts$Bucket,
             key = l$Prefix,
-            uri = self$path(
-              s3_parts$Bucket,
-              l$Prefix,
-              if(!is.null(s3_parts$VersionId))
-                paste0("?versionId=", s3_parts$VersionId)
-              else ""
-            ),
+            uri = s3_uri(s3_parts$Bucket, l$Prefix, s3_parts$VersionId),
             size = 0,
             type = "directory",
             owner = "",
@@ -2549,12 +2544,8 @@ S3FileSystem = R6Class("S3FileSystem",
 
     .s3_pnt_dir = function(path){
       path = unname(vapply(path, private$.s3_strip_uri, FUN.VALUE = ""))
-      if(any(grepl("/", path))) {
-        pnt = dirname(path)[dirname(path) !="."]
-        return(pnt)
-      } else {
-       return("")
-      }
+      has_pnt = grepl("/", path, fixed = TRUE)
+      return(if(any(has_pnt)) s3_dirname(path[has_pnt]) else "")
     },
 
     .s3_strip_uri = function(path = "", dir = F){
@@ -2563,16 +2554,14 @@ S3FileSystem = R6Class("S3FileSystem",
         path = substr(path, nchar(s3_protocol) + 1, nchar(path))
       }
       if(!dir)
-        path = trimws(path, which = "right", whitespace = "/")
+        path = if (grepl("^/+$", path)) "" else s3_trim_slash(path)
       return (if(!is.na(path)) path else self$root_marker)
     },
 
     .s3_build_uri = function(parts){
-      parts = lapply(Filter(Negate(is.null), parts), function(x) enc2utf8(as.character(x)))
-      return(vapply(parts, function(x) {
-        paste("s3:/", paste(trimws(gsub("s3://", "", x), whitespace="/"), collapse = "/"), sep = "/")
-      }, FUN.VALUE = "")
-      )
+      path = s3_strip_protocol(enc2utf8(as.character(parts)))
+      if (length(path) == 0) return(character(0))
+      return(paste0("s3://", s3_trim_slash(s3_trim_leading(path))))
     },
 
     .s3_split_path = function(path) {
@@ -2615,6 +2604,9 @@ S3FileSystem = R6Class("S3FileSystem",
       config$region = region_name
       config$endpoint = endpoint
       config$disable_ssl = disable_ssl
+      # By default paws collapses repeated slashes in the request url, which would
+      # request "a/b" instead of "a//b"
+      config$disable_rest_protocol_uri_cleaning = TRUE
 
       return(modifyList(config, list(...)))
     }

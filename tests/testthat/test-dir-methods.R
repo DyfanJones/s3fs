@@ -140,22 +140,20 @@ test_that("dir ls url no prefix", {
   skip_if_no_env()
 
   url = s3_dir_ls_url("s3://madeup")
-  expect_true(
-    grepl(
-      "https://madeup.s3.*amazonaws.com/\\?delimiter=.*list-type=2&prefix=&.*",
-      url
-    )
-  )
+  expect_match(url, "^https://madeup\\.s3.*amazonaws\\.com/\\?")
+  expect_match(url, "[?&]delimiter=%2F(&|$)")
+  expect_match(url, "[?&]list-type=2(&|$)")
+  expect_match(url, "[?&]prefix=(&|$)")
+  expect_match(url, "[?&](X-Amz-)?Signature=.+")
 })
 
 test_that("dir ls url prefix", {
   skip_if_no_env()
 
   url = s3_dir_ls_url("s3://madeup/dummy")
-  expect_true(
-    grepl(
-      "https://madeup.s3.*amazonaws.com/\\?delimiter=.*list-type=2&prefix=dummy.*",
-      url
-    )
-  )
+  expect_match(url, "^https://madeup\\.s3.*amazonaws\\.com/\\?")
+  expect_match(url, "[?&]delimiter=%2F(&|$)")
+  expect_match(url, "[?&]list-type=2(&|$)")
+  expect_match(url, "[?&]prefix=dummy%2F(&|$)")
+  expect_match(url, "[?&](X-Amz-)?Signature=.+")
 })

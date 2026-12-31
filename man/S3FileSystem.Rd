@@ -1162,7 +1162,8 @@ character vector of s3 uri paths
 \if{html}{\out{<a id="method-S3FileSystem-path"></a>}}
 \if{latex}{\out{\hypertarget{method-S3FileSystem-path}{}}}
 \subsection{Method \code{path()}}{
-Constructs a s3 uri path
+Constructs a s3 uri path. Components are joined by a single \code{/},
+repeated \code{/} within a component are kept as they are valid in AWS S3 keys.
 \subsection{Usage}{
 \if{html}{\out{<div class="r">}}\preformatted{S3FileSystem$path(..., ext = "")}\if{html}{\out{</div>}}
 }

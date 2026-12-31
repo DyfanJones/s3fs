@@ -326,10 +326,8 @@ test_that("file url", {
   skip_if_no_env()
 
   url = s3_file_url("s3://madeup/dummy.txt")
-  expect_true(
-    grepl(
-      "https://madeup.s3.*amazonaws.com/dummy.txt\\?AWSAccessKeyId=.*&Expires=.*&Signature=.*",
-      url
-    )
-  )
+  expect_match(url, "^https://madeup\\.s3.*amazonaws\\.com/dummy\\.txt\\?")
+  # signature version 4 parameters are prefixed with "X-Amz-"
+  expect_match(url, "[?&](X-Amz-)?Expires=.+")
+  expect_match(url, "[?&](X-Amz-)?Signature=.+")
 })
